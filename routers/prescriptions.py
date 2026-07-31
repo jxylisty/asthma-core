@@ -1,0 +1,181 @@
+"""
+方剂分析路由
+- GET /                   方剂列表（分页）
+- GET /{id}               方剂详情 + 药材列表
+- GET /{id}/network       Cytoscape.js 拓扑图数据
+- GET /{id}/radar         疗效雷达图数据
+"""
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.orm import Session
+from sqlalchemy import func
+
+from database import get_db
+from schemas import (
+    ResponseModel,
+    PrescriptionBrief, PrescriptionListData,
+    PrescriptionDetailData, HerbBrief,
+    CytoNode, CytoEdge, NetworkData,
+    RadarItem
+)
+from models import (
+    Prescription, Herb, Compound, Target,
+    RelPrescriptionHerb, RelHerbCompound, RelCompoundTarget
+)
+
+router = APIRouter()
+
+
+@router.get("")
+async def get_prescriptions(
+    page: int = Query(1, ge=1, description="页码"),
+    page_size: int = Query(20, ge=1, le=100, description="每页数量"),
+    db: Session = Depends(get_db)
+):
+    """获取方剂列表（支持分页）"""
+    total = db.query(func.count(Prescription.id)).scalar()
+    offset = (page - 1) * page_size
+
+    items = db.query(Prescription).offset(offset).limit(page_size).all()
+
+    data = PrescriptionListData(
+        items=[PrescriptionBrief(
+            id=p.id, name=p.name,
+            core_effect=p.core_effect, indication_type=p.indication_type
+        ) for p in items],
+        total=total,
+        page=page,
+        page_size=page_size
+    )
+
+    return ResponseModel(data=data)
+
+
+@router.get("/{prescription_id}")
+async def get_prescription_detail(
+    prescription_id: int,
+    db: Session = Depends(get_db)
+):
+    """获取方剂基础信息 + 包含的药材列表"""
+    prescription = db.query(Prescription).filter(Prescription.id == prescription_id).first()
+    if not prescription:
+        return ResponseModel(code=404, message="方剂不存在", data=None)
+
+    # 通过 relationship 获取药材列表
+    herbs = prescription.herbs
+
+    data = PrescriptionDetailData(
+        id=prescription.id,
+        name=prescription.name,
+        description=prescription.description,
+        core_effect=prescription.core_effect,
+        indication_type=prescription.indication_type,
+        herbs=[HerbBrief(id=h.id, name=h.name, info_desc=h.info_desc) for h in herbs]
+    )
+
+    return ResponseModel(data=data)
+
+
+@router.get("/{prescription_id}/network")
+async def get_prescription_network(
+    prescription_id: int,
+    min_prob: float = Query(0.7, ge=0, le=1, description="最低入血概率阈值"),
+    db: Session = Depends(get_db)
+):
+    """
+    核心拓扑图数据接口
+    查询 方剂→药材→化合物→靶点 完整层级，返回 Cytoscape.js 格式
+    入血概率优先使用 prob_cctcm，为空时降级使用 prob_herb
+    """
+    prescription = db.query(Prescription).filter(Prescription.id == prescription_id).first()
+    if not prescription:
+        return ResponseModel(code=404, message="方剂不存在", data=None)
+
+    nodes = []
+    edges = []
+
+    # 1. 方剂节点
+    p_node_id = f"P_{prescription.id}"
+    nodes.append(CytoNode(id=p_node_id, label=prescription.name, category="prescription"))
+
+    # 2. 药材节点（通过 relationship）
+    herbs = prescription.herbs
+    for herb in herbs:
+        h_node_id = f"H_{herb.id}"
+        nodes.append(CytoNode(id=h_node_id, label=herb.name, category="herb"))
+        edges.append(CytoEdge(source=p_node_id, target=h_node_id, category="p2h"))
+
+        # 3. 化合物节点（通过 relationship，并过滤入血概率）
+        for compound in herb.compounds:
+            # 计算入血概率：优先 prob_cctcm，降级 prob_herb
+            blood_prob = compound.prob_cctcm if compound.prob_cctcm is not None else compound.prob_herb
+
+            # 过滤：低于阈值的化合物跳过
+            if blood_prob is None or blood_prob < min_prob:
+                continue
+
+            c_node_id = f"C_{compound.pubchem_cid}"
+            # 避免重复节点（多味药材可能含同一化合物）
+            if not any(n.id == c_node_id for n in nodes):
+                nodes.append(CytoNode(
+                    id=c_node_id, label=compound.name,
+                    category="compound", prob=round(blood_prob, 4)
+                ))
+            # 避免重复边
+            edge_key = f"{h_node_id}->{c_node_id}"
+            if not any(e.source == h_node_id and e.target == c_node_id for e in edges):
+                edges.append(CytoEdge(source=h_node_id, target=c_node_id, category="h2c"))
+
+            # 4. 靶点节点（通过 relationship）
+            for target in compound.targets:
+                t_node_id = f"T_{target.id}"
+                if not any(n.id == t_node_id for n in nodes):
+                    nodes.append(CytoNode(
+                        id=t_node_id, label=target.gene_symbol, category="target"
+                    ))
+                # 避免重复边
+                if not any(e.source == c_node_id and e.target == t_node_id for e in edges):
+                    edges.append(CytoEdge(source=c_node_id, target=t_node_id, category="c2t"))
+
+    data = NetworkData(nodes=nodes, edges=edges)
+    return ResponseModel(data=data)
+
+
+@router.get("/{prescription_id}/radar")
+async def get_prescription_radar(
+    prescription_id: int,
+    db: Session = Depends(get_db)
+):
+    """
+    疗效雷达图数据
+    统计该方剂下高概率入血成分（prob >= 0.7）命中的靶点，
+    按 efficacy_type 分组计数
+    """
+    prescription = db.query(Prescription).filter(Prescription.id == prescription_id).first()
+    if not prescription:
+        return ResponseModel(code=404, message="方剂不存在", data=None)
+
+    # 多表 JOIN 查询：方剂→药材→化合物→靶点，过滤高概率入血成分
+    # 使用 COALESCE 降级逻辑：prob_cctcm 优先，为空则用 prob_herb
+    query = (
+        db.query(Target.efficacy_type, func.count(func.distinct(Target.id)))
+        .join(RelCompoundTarget, RelCompoundTarget.target_id == Target.id)
+        .join(Compound, Compound.pubchem_cid == RelCompoundTarget.compound_cid)
+        .join(RelHerbCompound, RelHerbCompound.compound_cid == Compound.pubchem_cid)
+        .join(Herb, Herb.id == RelHerbCompound.herb_id)
+        .join(RelPrescriptionHerb, RelPrescriptionHerb.herb_id == Herb.id)
+        .filter(RelPrescriptionHerb.prescription_id == prescription_id)
+        # 入血概率过滤：COALESCE(prob_cctcm, prob_herb) >= 0.7
+        .filter(
+            func.coalesce(Compound.prob_cctcm, Compound.prob_herb) >= 0.7
+        )
+        # 排除无疗效类型的靶点
+        .filter(Target.efficacy_type.isnot(None))
+        .filter(Target.efficacy_type != "")
+        .group_by(Target.efficacy_type)
+        .order_by(func.count(func.distinct(Target.id)).desc())
+    )
+
+    results = query.all()
+
+    data = [RadarItem(efficacy_type=row[0], count=row[1]) for row in results]
+    return ResponseModel(data=data)

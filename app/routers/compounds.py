@@ -2,18 +2,21 @@
 化合物与算法路由
 - GET /high-potential                双模型高潜化合物（PU Learning 成果展示）
 - GET /{pubchem_cid}/targets         化合物靶点列表
+- GET /{pubchem_cid}/radar           化合物疗效雷达图（GSEA 富集分析）
 """
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
-from database import get_db
-from schemas import (
+from app.core.db import get_db
+from app.schemas import (
     ResponseModel,
     HighPotentialCompound, HighPotentialData,
-    TargetBrief
+    TargetBrief,
+    EfficacyRadarResponse
 )
-from models import Compound, Target, RelCompoundTarget
+from app.models.tables import Compound, Target, RelCompoundTarget
+from app.services.pharmacology import async_get_efficacy_scores
 
 router = APIRouter()
 
@@ -75,5 +78,48 @@ async def get_compound_targets(
         gene_name=t.gene_name,
         efficacy_type=t.efficacy_type
     ) for t in targets]
+
+    return ResponseModel(data=data)
+
+
+@router.get("/{pubchem_cid}/radar")
+async def get_compound_efficacy_radar(
+    pubchem_cid: str,
+    db: Session = Depends(get_db)
+):
+    """
+    化合物疗效雷达图接口（基于 GSEA 富集分析）
+
+    流程：
+      1. 查询该化合物的靶点基因列表
+      2. 调用 Enrichr GSEA 分析通路富集
+      3. 将富集结果映射为 3 个疗效维度分数（0-100）
+    """
+    # 查询化合物
+    compound = db.query(Compound).filter(Compound.pubchem_cid == pubchem_cid).first()
+    if not compound:
+        return ResponseModel(code=404, message="化合物不存在", data=None)
+
+    # 从数据库获取靶点基因列表
+    targets = compound.targets
+    gene_list = [t.gene_symbol for t in targets if t.gene_symbol]
+
+    if not gene_list:
+        # 数据库中该化合物无靶点，使用 Mock 数据兜底
+        gene_list = ["TNF", "IL6", "IL4", "PTGS2", "MMP9"]
+
+    # 调用 GSEA 异步封装（不阻塞事件循环）
+    result = await async_get_efficacy_scores(gene_list)
+
+    # 提取 fallback 标记（GSEA 异常降级时为 True）
+    is_fallback = result.pop("fallback", False)
+
+    data = EfficacyRadarResponse(
+        pubchem_cid=compound.pubchem_cid,
+        compound_name=compound.name,
+        gene_count=len(gene_list),
+        scores=result,
+        fallback=is_fallback
+    )
 
     return ResponseModel(data=data)

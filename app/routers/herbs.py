@@ -6,13 +6,13 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from database import get_db
-from schemas import (
+from app.core.db import get_db
+from app.schemas import (
     ResponseModel,
     HerbDetailData, PrescriptionMini,
     CompoundBrief, CompoundListData
 )
-from models import Herb
+from app.models.tables import Herb
 
 router = APIRouter()
 

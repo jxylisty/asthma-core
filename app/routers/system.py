@@ -7,11 +7,9 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
-from database import get_db
-from schemas import ResponseModel, StatisticsData, SearchData, SearchItem
-
-# 导入 ORM 模型（通过 database.py 已将 database/ 加入 sys.path）
-from models import Prescription, Herb, Compound, Target
+from app.core.db import get_db
+from app.schemas import ResponseModel, StatisticsData, SearchData, SearchItem
+from app.models.tables import Prescription, Herb, Compound, Target
 
 router = APIRouter()
 

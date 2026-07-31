@@ -8,8 +8,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
-from routers import system, prescriptions, herbs, compounds
-from schemas import ResponseModel
+from app.routers import system, prescriptions, herbs, compounds, prediction
+from app.schemas import ResponseModel
+from app.core.config import CORS_ORIGINS
 
 app = FastAPI(
     title="东方智喘 - 哮喘方剂智能分析系统",
@@ -52,11 +53,7 @@ async def generic_error_handler(request: Request, exc: Exception):
 # 配置 CORS 跨域，允许前端访问
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",   # 前端开发服务器
-        "http://127.0.0.1:5173",
-        "http://localhost:3000",
-    ],
+    allow_origins=CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -67,13 +64,9 @@ app.include_router(system.router, prefix="/api/v1/system", tags=["系统大屏"]
 app.include_router(prescriptions.router, prefix="/api/v1/prescriptions", tags=["方剂分析"])
 app.include_router(herbs.router, prefix="/api/v1/herbs", tags=["中药材详情"])
 app.include_router(compounds.router, prefix="/api/v1/compounds", tags=["化合物与算法"])
+app.include_router(prediction.router, prefix="/api/v1/prediction", tags=["入血预测"])
 
 
 @app.get("/")
 async def root():
     return {"message": "东方智喘 API 服务运行中"}
-
-
-if __name__ == "__main__":
-    import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)

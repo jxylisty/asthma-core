@@ -9,15 +9,15 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
-from database import get_db
-from schemas import (
+from app.core.db import get_db
+from app.schemas import (
     ResponseModel,
     PrescriptionBrief, PrescriptionListData,
     PrescriptionDetailData, HerbBrief,
     CytoNode, CytoEdge, NetworkData,
     RadarItem
 )
-from models import (
+from app.models.tables import (
     Prescription, Herb, Compound, Target,
     RelPrescriptionHerb, RelHerbCompound, RelCompoundTarget
 )
@@ -92,17 +92,25 @@ async def get_prescription_network(
 
     nodes = []
     edges = []
+    node_ids = set()   # O(1) 去重
+    edge_keys = set()  # O(1) 去重
 
     # 1. 方剂节点
     p_node_id = f"P_{prescription.id}"
     nodes.append(CytoNode(id=p_node_id, label=prescription.name, category="prescription"))
+    node_ids.add(p_node_id)
 
     # 2. 药材节点（通过 relationship）
     herbs = prescription.herbs
     for herb in herbs:
         h_node_id = f"H_{herb.id}"
-        nodes.append(CytoNode(id=h_node_id, label=herb.name, category="herb"))
-        edges.append(CytoEdge(source=p_node_id, target=h_node_id, category="p2h"))
+        if h_node_id not in node_ids:
+            nodes.append(CytoNode(id=h_node_id, label=herb.name, category="herb"))
+            node_ids.add(h_node_id)
+        ek = f"{p_node_id}->{h_node_id}"
+        if ek not in edge_keys:
+            edges.append(CytoEdge(source=p_node_id, target=h_node_id, category="p2h"))
+            edge_keys.add(ek)
 
         # 3. 化合物节点（通过 relationship，并过滤入血概率）
         for compound in herb.compounds:
@@ -115,26 +123,31 @@ async def get_prescription_network(
 
             c_node_id = f"C_{compound.pubchem_cid}"
             # 避免重复节点（多味药材可能含同一化合物）
-            if not any(n.id == c_node_id for n in nodes):
+            if c_node_id not in node_ids:
                 nodes.append(CytoNode(
                     id=c_node_id, label=compound.name,
                     category="compound", prob=round(blood_prob, 4)
                 ))
+                node_ids.add(c_node_id)
             # 避免重复边
-            edge_key = f"{h_node_id}->{c_node_id}"
-            if not any(e.source == h_node_id and e.target == c_node_id for e in edges):
+            ek = f"{h_node_id}->{c_node_id}"
+            if ek not in edge_keys:
                 edges.append(CytoEdge(source=h_node_id, target=c_node_id, category="h2c"))
+                edge_keys.add(ek)
 
             # 4. 靶点节点（通过 relationship）
             for target in compound.targets:
                 t_node_id = f"T_{target.id}"
-                if not any(n.id == t_node_id for n in nodes):
+                if t_node_id not in node_ids:
                     nodes.append(CytoNode(
                         id=t_node_id, label=target.gene_symbol, category="target"
                     ))
+                    node_ids.add(t_node_id)
                 # 避免重复边
-                if not any(e.source == c_node_id and e.target == t_node_id for e in edges):
+                ek = f"{c_node_id}->{t_node_id}"
+                if ek not in edge_keys:
                     edges.append(CytoEdge(source=c_node_id, target=t_node_id, category="c2t"))
+                    edge_keys.add(ek)
 
     data = NetworkData(nodes=nodes, edges=edges)
     return ResponseModel(data=data)

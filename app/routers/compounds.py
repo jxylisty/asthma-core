@@ -1,6 +1,8 @@
 """
 化合物与算法路由
+- GET /                             全量化合物列表（分页 + 搜索）
 - GET /high-potential                双模型高潜化合物（PU Learning 成果展示）
+- GET /{pubchem_cid}                 化合物详情
 - GET /{pubchem_cid}/targets         化合物靶点列表
 - GET /{pubchem_cid}/radar           化合物疗效雷达图（GSEA 富集分析）
 """
@@ -12,13 +14,72 @@ from app.core.db import get_db
 from app.schemas import (
     ResponseModel,
     HighPotentialCompound, HighPotentialData,
+    CompoundDetailData,
+    CompoundListItem, CompoundListData,
     TargetBrief,
     EfficacyRadarResponse
 )
-from app.models.tables import Compound, Target, RelCompoundTarget
+from app.models.tables import Compound, Target, RelCompoundTarget, RelHerbCompound, Herb
 from app.services.pharmacology import async_get_efficacy_scores
 
 router = APIRouter()
+
+
+@router.get("")
+async def get_compounds(
+    page: int = Query(1, ge=1, description="页码"),
+    page_size: int = Query(20, ge=1, le=100, description="每页数量"),
+    keyword: str = Query("", description="化合物名称模糊搜索"),
+    min_prob: float = Query(0, ge=0, le=1, description="最低入血概率阈值（0=不过滤）"),
+    db: Session = Depends(get_db)
+):
+    """
+    全量化合物列表（分页 + 搜索 + 概率过滤）
+    按入血概率降序排列（COALESCE(prob_cctcm, prob_herb)）
+    """
+    base_query = db.query(Compound)
+
+    # 名称模糊搜索
+    if keyword.strip():
+        base_query = base_query.filter(Compound.name.like(f"%{keyword}%"))
+
+    # 概率过滤：min_prob > 0 时才过滤
+    if min_prob > 0:
+        base_query = base_query.filter(
+            func.coalesce(Compound.prob_cctcm, Compound.prob_herb, 0) >= min_prob
+        )
+
+    total = base_query.count()
+
+    # 按入血概率降序
+    offset = (page - 1) * page_size
+    compounds = base_query.order_by(
+        func.coalesce(Compound.prob_cctcm, Compound.prob_herb, 0).desc()
+    ).offset(offset).limit(page_size).all()
+
+    items = []
+    for c in compounds:
+        blood_prob = c.prob_cctcm if c.prob_cctcm is not None else c.prob_herb
+
+        # 查询来源药材名称
+        herb_names = (
+            db.query(Herb.name)
+            .join(RelHerbCompound, RelHerbCompound.herb_id == Herb.id)
+            .filter(RelHerbCompound.compound_cid == c.pubchem_cid)
+            .all()
+        )
+
+        items.append(CompoundListItem(
+            pubchem_cid=c.pubchem_cid,
+            name=c.name,
+            prob_cctcm=round(c.prob_cctcm, 4) if c.prob_cctcm is not None else None,
+            prob_herb=round(c.prob_herb, 4) if c.prob_herb is not None else None,
+            blood_prob=round(blood_prob, 4) if blood_prob is not None else None,
+            herb_names=[h[0] for h in herb_names]
+        ))
+
+    data = CompoundListData(items=items, total=total, page=page, page_size=page_size)
+    return ResponseModel(data=data)
 
 
 @router.get("/high-potential")
@@ -55,6 +116,38 @@ async def get_high_potential_compounds(
     ) for c in compounds]
 
     data = HighPotentialData(items=items, total=total, page=page, page_size=page_size)
+    return ResponseModel(data=data)
+
+
+@router.get("/{pubchem_cid}")
+async def get_compound_detail(
+    pubchem_cid: str,
+    db: Session = Depends(get_db)
+):
+    """获取化合物详细信息（含双模型入血概率 + 来源药材列表）"""
+    compound = db.query(Compound).filter(Compound.pubchem_cid == pubchem_cid).first()
+    if not compound:
+        return ResponseModel(code=404, message="化合物不存在", data=None)
+
+    # 查询来源药材列表（通过中间表）
+    herb_names = (
+        db.query(Herb.name)
+        .join(RelHerbCompound, RelHerbCompound.herb_id == Herb.id)
+        .filter(RelHerbCompound.compound_cid == pubchem_cid)
+        .all()
+    )
+
+    blood_prob = compound.prob_cctcm if compound.prob_cctcm is not None else compound.prob_herb
+
+    data = CompoundDetailData(
+        pubchem_cid=compound.pubchem_cid,
+        name=compound.name,
+        prob_cctcm=round(compound.prob_cctcm, 4) if compound.prob_cctcm is not None else None,
+        prob_herb=round(compound.prob_herb, 4) if compound.prob_herb is not None else None,
+        blood_prob=round(blood_prob, 4) if blood_prob is not None else None,
+        herb_names=[h[0] for h in herb_names]
+    )
+
     return ResponseModel(data=data)
 
 

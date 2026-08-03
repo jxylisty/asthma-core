@@ -5,6 +5,21 @@ from pydantic import BaseModel
 from typing import List, Optional
 
 
+class HerbListItem(BaseModel):
+    """药材列表条目"""
+    id: int
+    name: str
+    info_desc: Optional[str] = None
+
+
+class HerbListData(BaseModel):
+    """药材列表（分页）"""
+    items: List[HerbListItem]
+    total: int
+    page: int
+    page_size: int
+
+
 class PrescriptionMini(BaseModel):
     id: int
     name: str

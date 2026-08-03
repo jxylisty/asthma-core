@@ -8,7 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.routers import system, prescriptions, herbs, compounds, prediction
+from app.routers import system, prescriptions, herbs, compounds, prediction, expert
 from app.schemas import ResponseModel
 from app.core.config import CORS_ORIGINS
 
@@ -65,6 +65,7 @@ app.include_router(prescriptions.router, prefix="/api/v1/prescriptions", tags=["
 app.include_router(herbs.router, prefix="/api/v1/herbs", tags=["中药材详情"])
 app.include_router(compounds.router, prefix="/api/v1/compounds", tags=["化合物与算法"])
 app.include_router(prediction.router, prefix="/api/v1/prediction", tags=["入血预测"])
+app.include_router(expert.router, prefix="/api/v1/expert", tags=["专家模式"])
 
 
 @app.get("/")

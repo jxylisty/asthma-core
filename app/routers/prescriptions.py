@@ -15,7 +15,8 @@ from app.schemas import (
     PrescriptionBrief, PrescriptionListData,
     PrescriptionDetailData, HerbBrief,
     CytoNode, CytoEdge, NetworkData,
-    RadarItem
+    RadarItem,
+    PrescriptionCompoundItem, PrescriptionCompoundsData
 )
 from app.models.tables import (
     Prescription, Herb, Compound, Target,
@@ -29,18 +30,26 @@ router = APIRouter()
 async def get_prescriptions(
     page: int = Query(1, ge=1, description="页码"),
     page_size: int = Query(20, ge=1, le=100, description="每页数量"),
+    keyword: str = Query("", description="方剂名称模糊搜索"),
     db: Session = Depends(get_db)
 ):
-    """获取方剂列表（支持分页）"""
-    total = db.query(func.count(Prescription.id)).scalar()
+    """获取方剂列表（支持分页 + 搜索）"""
+    base_query = db.query(Prescription)
+
+    # 名称模糊搜索
+    if keyword.strip():
+        base_query = base_query.filter(Prescription.name.like(f"%{keyword}%"))
+
+    total = base_query.count()
     offset = (page - 1) * page_size
 
-    items = db.query(Prescription).offset(offset).limit(page_size).all()
+    items = base_query.offset(offset).limit(page_size).all()
 
     data = PrescriptionListData(
         items=[PrescriptionBrief(
             id=p.id, name=p.name,
-            core_effect=p.core_effect, indication_type=p.indication_type
+            core_effect=p.core_effect, indication_type=p.indication_type,
+            herb_count=len(p.herbs)
         ) for p in items],
         total=total,
         page=page,
@@ -191,4 +200,65 @@ async def get_prescription_radar(
     results = query.all()
 
     data = [RadarItem(efficacy_type=row[0], count=row[1]) for row in results]
+    return ResponseModel(data=data)
+
+
+@router.get("/{prescription_id}/compounds")
+async def get_prescription_compounds(
+    prescription_id: int,
+    min_prob: float = Query(0.5, ge=0, le=1, description="最低入血概率阈值"),
+    db: Session = Depends(get_db)
+):
+    """
+    获取方剂下的入血化合物列表
+    多表 JOIN：方剂→药材→化合物，按入血概率降序排列
+    """
+    prescription = db.query(Prescription).filter(Prescription.id == prescription_id).first()
+    if not prescription:
+        return ResponseModel(code=404, message="方剂不存在", data=None)
+
+    # 多表 JOIN 查询：方剂→药材→化合物
+    # 概率过滤逻辑：min_prob > 0 时才过滤（NULL 概率的化合物保留，视为未预测）
+    base_query = (
+        db.query(
+            Compound.pubchem_cid,
+            Compound.name,
+            Compound.prob_cctcm,
+            Compound.prob_herb,
+            func.coalesce(Compound.prob_cctcm, Compound.prob_herb).label("blood_prob"),
+            Herb.name.label("herb_name")
+        )
+        .join(RelHerbCompound, RelHerbCompound.compound_cid == Compound.pubchem_cid)
+        .join(Herb, Herb.id == RelHerbCompound.herb_id)
+        .join(RelPrescriptionHerb, RelPrescriptionHerb.herb_id == Herb.id)
+        .filter(RelPrescriptionHerb.prescription_id == prescription_id)
+    )
+
+    # min_prob > 0 时过滤低概率化合物（NULL 视为 0，低于阈值则排除）
+    if min_prob > 0:
+        base_query = base_query.filter(
+            func.coalesce(Compound.prob_cctcm, Compound.prob_herb, 0) >= min_prob
+        )
+
+    query = base_query.order_by(func.coalesce(Compound.prob_cctcm, Compound.prob_herb, 0).desc())
+
+    results = query.all()
+
+    # 去重（同一化合物可能来自多味药材，保留第一个来源）
+    seen = set()
+    items = []
+    for row in results:
+        if row.pubchem_cid in seen:
+            continue
+        seen.add(row.pubchem_cid)
+        items.append(PrescriptionCompoundItem(
+            pubchem_cid=row.pubchem_cid,
+            name=row.name,
+            prob_cctcm=round(row.prob_cctcm, 4) if row.prob_cctcm is not None else None,
+            prob_herb=round(row.prob_herb, 4) if row.prob_herb is not None else None,
+            blood_prob=round(row.blood_prob, 4) if row.blood_prob is not None else None,
+            herb_name=row.herb_name
+        ))
+
+    data = PrescriptionCompoundsData(items=items, total=len(items))
     return ResponseModel(data=data)

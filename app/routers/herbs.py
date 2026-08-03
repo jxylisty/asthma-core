@@ -1,20 +1,45 @@
 """
-中药材详情路由
+中药材路由
+- GET /                   药材列表（分页）
 - GET /{id}               药材详情 + 所属方剂
 - GET /{id}/compounds     药材包含的化合物列表（按入血概率降序）
 """
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 
 from app.core.db import get_db
 from app.schemas import (
     ResponseModel,
+    HerbListItem, HerbListData,
     HerbDetailData, PrescriptionMini,
     CompoundBrief, CompoundListData
 )
 from app.models.tables import Herb
 
 router = APIRouter()
+
+
+@router.get("")
+async def get_herbs(
+    page: int = Query(1, ge=1, description="页码"),
+    page_size: int = Query(20, ge=1, le=100, description="每页数量"),
+    db: Session = Depends(get_db)
+):
+    """获取药材列表（支持分页）"""
+    total = db.query(func.count(Herb.id)).scalar()
+    offset = (page - 1) * page_size
+
+    items = db.query(Herb).offset(offset).limit(page_size).all()
+
+    data = HerbListData(
+        items=[HerbListItem(id=h.id, name=h.name, info_desc=h.info_desc) for h in items],
+        total=total,
+        page=page,
+        page_size=page_size
+    )
+
+    return ResponseModel(data=data)
 
 
 @router.get("/{herb_id}")

@@ -10,6 +10,7 @@ class PrescriptionBrief(BaseModel):
     name: str
     core_effect: Optional[str] = None
     indication_type: Optional[str] = None
+    herb_count: Optional[int] = None  # 药材数量
 
 
 class PrescriptionListData(BaseModel):
@@ -58,3 +59,20 @@ class NetworkData(BaseModel):
 class RadarItem(BaseModel):
     efficacy_type: str
     count: int
+
+
+# 方剂入血化合物列表
+class PrescriptionCompoundItem(BaseModel):
+    """方剂下的入血化合物条目"""
+    pubchem_cid: str
+    name: str
+    prob_cctcm: Optional[float] = None
+    prob_herb: Optional[float] = None
+    blood_prob: Optional[float] = None  # COALESCE(prob_cctcm, prob_herb)
+    herb_name: Optional[str] = None     # 来源药材名称
+
+
+class PrescriptionCompoundsData(BaseModel):
+    """方剂入血化合物列表"""
+    items: List[PrescriptionCompoundItem]
+    total: int

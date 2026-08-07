@@ -20,11 +20,11 @@ async def get_statistics(db: Session = Depends(get_db)):
     # 各表计数
     prescription_count = db.query(func.count(Prescription.id)).scalar()
     herb_count = db.query(func.count(Herb.id)).scalar()
-    compound_count = db.query(func.count(Compound.pubchem_cid)).scalar()
-    target_count = db.query(func.count(Target.id)).scalar()
+    compound_count = db.query(func.count(Compound.id)).scalar()
+    target_count = db.query(func.count(Target.gene)).scalar()
 
     # 高入血概率化合物数量（prob_cctcm > 0.8）
-    high_prob_compound_count = db.query(func.count(Compound.pubchem_cid)).filter(
+    high_prob_compound_count = db.query(func.count(Compound.id)).filter(
         Compound.prob_cctcm > 0.8
     ).scalar()
 
@@ -69,7 +69,7 @@ async def global_search(
     data = SearchData(
         prescriptions=[SearchItem(id=p.id, name=p.name) for p in prescriptions],
         herbs=[SearchItem(id=h.id, name=h.name) for h in herbs],
-        compounds=[SearchItem(id=c.pubchem_cid, name=c.name) for c in compounds]
+        compounds=[SearchItem(id=c.id, name=c.name) for c in compounds]
     )
 
     return ResponseModel(data=data)

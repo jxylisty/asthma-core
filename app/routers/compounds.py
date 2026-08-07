@@ -2,9 +2,9 @@
 化合物与算法路由
 - GET /                             全量化合物列表（分页 + 搜索）
 - GET /high-potential                双模型高潜化合物（PU Learning 成果展示）
-- GET /{pubchem_cid}                 化合物详情
-- GET /{pubchem_cid}/targets         化合物靶点列表
-- GET /{pubchem_cid}/radar           化合物疗效雷达图（GSEA 富集分析）
+- GET /{compound_id}                 化合物详情
+- GET /{compound_id}/targets         化合物靶点列表
+- GET /{compound_id}/radar           化合物疗效雷达图（GSEA 富集分析）
 """
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
@@ -35,7 +35,7 @@ async def get_compounds(
 ):
     """
     全量化合物列表（分页 + 搜索 + 概率过滤）
-    按入血概率降序排列（COALESCE(prob_cctcm, prob_herb)）
+    按入血概率降序排列（V2 使用 blood_entry_probability）
     """
     base_query = db.query(Compound)
 
@@ -46,7 +46,7 @@ async def get_compounds(
     # 概率过滤：min_prob > 0 时才过滤
     if min_prob > 0:
         base_query = base_query.filter(
-            func.coalesce(Compound.prob_cctcm, Compound.prob_herb, 0) >= min_prob
+            func.coalesce(Compound.blood_entry_probability, 0) >= min_prob
         )
 
     total = base_query.count()
@@ -54,28 +54,34 @@ async def get_compounds(
     # 按入血概率降序
     offset = (page - 1) * page_size
     compounds = base_query.order_by(
-        func.coalesce(Compound.prob_cctcm, Compound.prob_herb, 0).desc()
+        func.coalesce(Compound.blood_entry_probability, 0).desc()
     ).offset(offset).limit(page_size).all()
 
     items = []
     for c in compounds:
-        blood_prob = c.prob_cctcm if c.prob_cctcm is not None else c.prob_herb
+        blood_prob = c.blood_entry_probability
 
         # 查询来源药材名称
         herb_names = (
             db.query(Herb.name)
             .join(RelHerbCompound, RelHerbCompound.herb_id == Herb.id)
-            .filter(RelHerbCompound.compound_cid == c.pubchem_cid)
+            .filter(RelHerbCompound.compound_id == c.id)
             .all()
         )
 
         items.append(CompoundListItem(
-            pubchem_cid=c.pubchem_cid,
+            id=c.id,
             name=c.name,
             prob_cctcm=round(c.prob_cctcm, 4) if c.prob_cctcm is not None else None,
             prob_herb=round(c.prob_herb, 4) if c.prob_herb is not None else None,
             blood_prob=round(blood_prob, 4) if blood_prob is not None else None,
-            herb_names=[h[0] for h in herb_names]
+            blood_entry_probability=round(c.blood_entry_probability, 4) if c.blood_entry_probability is not None else None,
+            asthma_related=c.asthma_related,
+            smile_short=c.smile_short,
+            target_count=c.target_count,
+            herb_names=[h[0] for h in herb_names],
+            mw=c.mw,
+            logp=c.logp
         ))
 
     data = CompoundListData(items=items, total=total, page=page, page_size=page_size)
@@ -90,42 +96,52 @@ async def get_high_potential_compounds(
 ):
     """
     PU Learning 算法成果展示
-    筛选双模型预测入血概率均 >= 0.85 的高潜化合物
-    按双模型平均概率降序排列
+    筛选入血概率 >= 0.85 的高潜化合物
+    优先双模型 AND 逻辑，HERB 概率缺失时降级为单模型
     """
-    # 筛选条件：prob_cctcm >= 0.85 AND prob_herb >= 0.85
+    # 优先：双模型均 >= 0.85
     base_query = db.query(Compound).filter(
         Compound.prob_cctcm >= 0.85,
         Compound.prob_herb >= 0.85
     )
 
+    # 降级：如果双模型结果为空（HERB 概率缺失），改用 blood_entry_probability >= 0.85
+    if base_query.count() == 0:
+        base_query = db.query(Compound).filter(
+            Compound.blood_entry_probability >= 0.85
+        )
+
     total = base_query.count()
 
-    # 按平均概率降序排列
+    # 按入血概率降序排列
     offset = (page - 1) * page_size
     compounds = base_query.order_by(
-        ((Compound.prob_cctcm + Compound.prob_herb) / 2).desc()
+        func.coalesce(Compound.blood_entry_probability, Compound.prob_cctcm, 0).desc()
     ).offset(offset).limit(page_size).all()
 
     items = [HighPotentialCompound(
-        pubchem_cid=c.pubchem_cid,
+        id=c.id,
         name=c.name,
         prob_cctcm=round(c.prob_cctcm, 4) if c.prob_cctcm is not None else None,
         prob_herb=round(c.prob_herb, 4) if c.prob_herb is not None else None,
-        avg_prob=round((c.prob_cctcm + c.prob_herb) / 2, 4) if c.prob_cctcm is not None and c.prob_herb is not None else None
+        avg_prob=round(c.blood_entry_probability, 4) if c.blood_entry_probability is not None else None,
+        blood_prob=round(c.blood_entry_probability, 4) if c.blood_entry_probability is not None else None,
+        blood_entry_probability=round(c.blood_entry_probability, 4) if c.blood_entry_probability is not None else None,
+        mw=c.mw,
+        logp=c.logp
     ) for c in compounds]
 
     data = HighPotentialData(items=items, total=total, page=page, page_size=page_size)
     return ResponseModel(data=data)
 
 
-@router.get("/{pubchem_cid}")
+@router.get("/{compound_id}")
 async def get_compound_detail(
-    pubchem_cid: str,
+    compound_id: str,
     db: Session = Depends(get_db)
 ):
     """获取化合物详细信息（含双模型入血概率 + 来源药材列表）"""
-    compound = db.query(Compound).filter(Compound.pubchem_cid == pubchem_cid).first()
+    compound = db.query(Compound).filter(Compound.id == compound_id).first()
     if not compound:
         return ResponseModel(code=404, message="化合物不存在", data=None)
 
@@ -133,51 +149,69 @@ async def get_compound_detail(
     herb_names = (
         db.query(Herb.name)
         .join(RelHerbCompound, RelHerbCompound.herb_id == Herb.id)
-        .filter(RelHerbCompound.compound_cid == pubchem_cid)
+        .filter(RelHerbCompound.compound_id == compound_id)
         .all()
     )
 
-    blood_prob = compound.prob_cctcm if compound.prob_cctcm is not None else compound.prob_herb
+    blood_prob = compound.blood_entry_probability
 
     data = CompoundDetailData(
-        pubchem_cid=compound.pubchem_cid,
+        id=compound.id,
         name=compound.name,
         prob_cctcm=round(compound.prob_cctcm, 4) if compound.prob_cctcm is not None else None,
         prob_herb=round(compound.prob_herb, 4) if compound.prob_herb is not None else None,
         blood_prob=round(blood_prob, 4) if blood_prob is not None else None,
-        herb_names=[h[0] for h in herb_names]
+        blood_entry_probability=round(compound.blood_entry_probability, 4) if compound.blood_entry_probability is not None else None,
+        asthma_related=compound.asthma_related,
+        herb_names=[h[0] for h in herb_names],
+        smiles=compound.smiles,
+        smile_short=compound.smile_short,
+        mw=compound.mw,
+        logp=compound.logp,
+        radar_anti_inflammatory=compound.radar_anti_inflammatory,
+        radar_immune_regulation=compound.radar_immune_regulation,
+        radar_airway_repair=compound.radar_airway_repair,
+        target_count=compound.target_count
     )
 
     return ResponseModel(data=data)
 
 
-@router.get("/{pubchem_cid}/targets")
+@router.get("/{compound_id}/targets")
 async def get_compound_targets(
-    pubchem_cid: str,
+    compound_id: str,
     db: Session = Depends(get_db)
 ):
     """获取特定化合物作用的靶点列表"""
     # 验证化合物是否存在
-    compound = db.query(Compound).filter(Compound.pubchem_cid == pubchem_cid).first()
+    compound = db.query(Compound).filter(Compound.id == compound_id).first()
     if not compound:
         return ResponseModel(code=404, message="化合物不存在", data=None)
 
-    # 通过 relationship 获取靶点
-    targets = compound.targets
+    # 直接 JOIN rel_compound_target + target 表，获取完整活性数据
+    results = db.query(RelCompoundTarget, Target).join(
+        Target, RelCompoundTarget.target_gene == Target.gene
+    ).filter(RelCompoundTarget.compound_id == compound_id).all()
 
     data = [TargetBrief(
-        id=t.id,
-        gene_symbol=t.gene_symbol,
-        gene_name=t.gene_name,
-        efficacy_type=t.efficacy_type
-    ) for t in targets]
+        gene=t.gene,
+        target_type=t.target_type,
+        species=t.species,
+        asthma_related=t.asthma_related,
+        source_db=rct.source_db,
+        network_centrality=rct.network_centrality,
+        activity_type=rct.activity_type,
+        activity_value=rct.activity_value,
+        activity_unit=rct.activity_unit,
+        reference=rct.reference
+    ) for rct, t in results]
 
     return ResponseModel(data=data)
 
 
-@router.get("/{pubchem_cid}/radar")
+@router.get("/{compound_id}/radar")
 async def get_compound_efficacy_radar(
-    pubchem_cid: str,
+    compound_id: str,
     db: Session = Depends(get_db)
 ):
     """
@@ -189,13 +223,13 @@ async def get_compound_efficacy_radar(
       3. 将富集结果映射为 3 个疗效维度分数（0-100）
     """
     # 查询化合物
-    compound = db.query(Compound).filter(Compound.pubchem_cid == pubchem_cid).first()
+    compound = db.query(Compound).filter(Compound.id == compound_id).first()
     if not compound:
         return ResponseModel(code=404, message="化合物不存在", data=None)
 
     # 从数据库获取靶点基因列表
     targets = compound.targets
-    gene_list = [t.gene_symbol for t in targets if t.gene_symbol]
+    gene_list = [t.gene for t in targets if t.gene]
 
     if not gene_list:
         # 数据库中该化合物无靶点，使用 Mock 数据兜底
@@ -208,10 +242,13 @@ async def get_compound_efficacy_radar(
     is_fallback = result.pop("fallback", False)
 
     data = EfficacyRadarResponse(
-        pubchem_cid=compound.pubchem_cid,
+        id=compound.id,
         compound_name=compound.name,
         gene_count=len(gene_list),
         scores=result,
+        anti_inflammatory=result.get("抗炎效能", 0),
+        immune_regulation=result.get("免疫调节", 0),
+        airway_repair=result.get("气道修复", 0),
         fallback=is_fallback
     )
 

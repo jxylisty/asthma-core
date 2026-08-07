@@ -24,16 +24,34 @@ router = APIRouter()
 async def get_herbs(
     page: int = Query(1, ge=1, description="页码"),
     page_size: int = Query(20, ge=1, le=100, description="每页数量"),
+    keyword: str = Query("", description="名称模糊搜索"),
     db: Session = Depends(get_db)
 ):
     """获取药材列表（支持分页）"""
-    total = db.query(func.count(Herb.id)).scalar()
+    base_query = db.query(Herb)
+
+    if keyword.strip():
+        base_query = base_query.filter(Herb.name.like(f"%{keyword}%"))
+
+    total = db.query(func.count(Herb.id))
+    if keyword.strip():
+        total = base_query.count()
+    else:
+        total = db.query(func.count(Herb.id)).scalar()
+
     offset = (page - 1) * page_size
 
-    items = db.query(Herb).offset(offset).limit(page_size).all()
+    items = base_query.offset(offset).limit(page_size).all()
 
     data = HerbListData(
-        items=[HerbListItem(id=h.id, name=h.name, info_desc=h.info_desc) for h in items],
+        items=[HerbListItem(
+            id=h.id, name=h.name, functions=h.functions,
+            pinyin=h.pinyin, category=h.category,
+            asthma_related=h.asthma_related,
+            nature=h.nature, flavor=h.flavor,
+            meridians=h.meridians, family=h.family,
+            compound_count=h.compound_count
+        ) for h in items],
         total=total,
         page=page,
         page_size=page_size
@@ -44,7 +62,7 @@ async def get_herbs(
 
 @router.get("/{herb_id}")
 async def get_herb_detail(
-    herb_id: int,
+    herb_id: str,
     db: Session = Depends(get_db)
 ):
     """获取单味药材详细信息 + 所属方剂列表"""
@@ -58,7 +76,29 @@ async def get_herb_detail(
     data = HerbDetailData(
         id=herb.id,
         name=herb.name,
-        info_desc=herb.info_desc,
+        functions=herb.functions,
+        pinyin=herb.pinyin,
+        alias=herb.alias,
+        latin_name=herb.latin_name,
+        category=herb.category,
+        category_desc=herb.category_desc,
+        nature=herb.nature,
+        flavor=herb.flavor,
+        meridians=herb.meridians,
+        medicinal_part=herb.medicinal_part,
+        family=herb.family,
+        dosage=herb.dosage,
+        toxicity=herb.toxicity,
+        contraindication=herb.contraindication,
+        asthma_related=herb.asthma_related,
+        asthma_functions=herb.asthma_functions,
+        source=herb.source,
+        characteristics=herb.characteristics,
+        identification=herb.identification,
+        processing=herb.processing,
+        storage=herb.storage,
+        image=herb.image,
+        compound_count=herb.compound_count,
         prescriptions=[PrescriptionMini(id=p.id, name=p.name) for p in prescriptions]
     )
 
@@ -67,12 +107,12 @@ async def get_herb_detail(
 
 @router.get("/{herb_id}/compounds")
 async def get_herb_compounds(
-    herb_id: int,
+    herb_id: str,
     db: Session = Depends(get_db)
 ):
     """
     获取该药材包含的化合物列表
-    按入血概率降序排列（优先 prob_cctcm，降级 prob_herb）
+    按入血概率降序排列（V2 使用 blood_entry_probability）
     """
     herb = db.query(Herb).filter(Herb.id == herb_id).first()
     if not herb:
@@ -81,20 +121,22 @@ async def get_herb_compounds(
     # 通过 relationship 获取化合物
     compounds = herb.compounds
 
-    # 构建返回数据，计算 blood_prob 并排序
+    # 构建返回数据，按入血概率降序排列
     compound_items = []
     for c in compounds:
-        blood_prob = c.prob_cctcm if c.prob_cctcm is not None else c.prob_herb
-        compound_items.append(CompoundBrief(
-            pubchem_cid=c.pubchem_cid,
-            name=c.name,
-            prob_cctcm=c.prob_cctcm,
-            prob_herb=c.prob_herb,
-            blood_prob=round(blood_prob, 4) if blood_prob is not None else None
-        ))
+        blood_prob = c.blood_entry_probability
+        compound_items.append({
+            "id": c.id,
+            "name": c.name,
+            "prob_cctcm": c.prob_cctcm,
+            "prob_herb": c.prob_herb,
+            "blood_prob": round(blood_prob, 4) if blood_prob is not None else None,
+            "blood_entry_probability": round(c.blood_entry_probability, 4) if c.blood_entry_probability is not None else None,
+            "mw": c.mw,
+            "logp": c.logp
+        })
 
     # 按入血概率降序排列（None 排最后）
-    compound_items.sort(key=lambda x: x.blood_prob if x.blood_prob is not None else -1, reverse=True)
+    compound_items.sort(key=lambda x: x["blood_prob"] if x["blood_prob"] is not None else -1, reverse=True)
 
-    data = CompoundListData(items=compound_items, total=len(compound_items), page=1, page_size=len(compound_items))
-    return ResponseModel(data=data)
+    return ResponseModel(data=compound_items)

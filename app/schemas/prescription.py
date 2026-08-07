@@ -21,9 +21,9 @@ class PrescriptionListData(BaseModel):
 
 
 class HerbBrief(BaseModel):
-    id: int
+    id: str
     name: str
-    info_desc: Optional[str] = None
+    functions: Optional[str] = None
 
 
 class PrescriptionDetailData(BaseModel):
@@ -64,11 +64,12 @@ class RadarItem(BaseModel):
 # 方剂入血化合物列表
 class PrescriptionCompoundItem(BaseModel):
     """方剂下的入血化合物条目"""
-    pubchem_cid: str
+    id: str
     name: str
     prob_cctcm: Optional[float] = None
     prob_herb: Optional[float] = None
-    blood_prob: Optional[float] = None  # COALESCE(prob_cctcm, prob_herb)
+    blood_prob: Optional[float] = None  # blood_entry_probability
+    blood_entry_probability: Optional[float] = None
     herb_name: Optional[str] = None     # 来源药材名称
 
 

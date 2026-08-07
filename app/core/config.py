@@ -6,8 +6,8 @@ import os
 # 项目根目录（asthma-core/）
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-# SQLite 数据库路径（asthma-core/data/儿童哮喘入血预测数据库.db）
-DB_PATH = os.path.join(PROJECT_ROOT, 'data', '儿童哮喘入血预测数据库.db')
+# SQLite 数据库路径（V2 数据库，对齐前端 JSON 结构）
+DB_PATH = os.path.join(PROJECT_ROOT, '..', 'database_v2', '儿童哮喘入血预测数据库_v2.db')
 DATABASE_URL = f"sqlite:///{DB_PATH}"
 
 # CORS 允许的前端域名

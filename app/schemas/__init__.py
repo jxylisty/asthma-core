@@ -7,3 +7,4 @@ from .prescription import *
 from .herb import *
 from .compound import *
 from .prediction import *
+from .auth import *

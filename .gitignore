@@ -1,4 +1,45 @@
-__pycache__
+# === Python ===
+__pycache__/
 *.pyc
-.DS_Store
+*.pyo
+*.pyi
+.venv/
+venv/
+env/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+
+# === 数据库（仅部署用 ashma_v2.db 入库，其他 db 排除） ===
+*.db
+*.sqlite
+*.sqlite3
+!data/asthma_v2.db
+data/*.sqlite
+data/*.zip
+
+# === 旧版数据库目录（已废弃） ===
+database/
+database_v2/
+
+# === 敏感配置 ===
 .env
+.env.local
+*.secret
+
+# === 日志与临时文件 ===
+*.log
+logs/
+tmp/
+temp/
+*.tmp
+
+# === 临时验证脚本 ===
+verify_setup.py
+test_api_all.py
+check_api*.py
+
+# === 系统文件 ===
+.DS_Store
+Thumbs.db
+desktop.ini

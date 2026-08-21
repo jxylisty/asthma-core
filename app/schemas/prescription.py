@@ -10,7 +10,11 @@ class PrescriptionBrief(BaseModel):
     name: str
     core_effect: Optional[str] = None
     indication_type: Optional[str] = None
-    herb_count: Optional[int] = None  # 药材数量
+    herb_count: Optional[int] = None
+    herb_names: List[str] = []               # 药材名称列表（预览用）
+    herb_dosages: List[str] = []             # 药材剂量列表（预览用）
+    blood_compound_count: int = 0            # 入血成分数
+    asthma_target_count: int = 0             # 哮喘靶点数
 
 
 class PrescriptionListData(BaseModel):
@@ -24,6 +28,14 @@ class HerbBrief(BaseModel):
     id: str
     name: str
     functions: Optional[str] = None
+    dosage: Optional[str] = None
+
+
+class PrescriptionStats(BaseModel):
+    """方剂统计摘要（供雷达图区域展示）"""
+    blood_compound_count: int = 0   # 入血化合物总数
+    asthma_target_count: int = 0    # 哮喘相关靶点数
+    pathway_count: int = 0          # 富集通路数
 
 
 class PrescriptionDetailData(BaseModel):
@@ -33,6 +45,7 @@ class PrescriptionDetailData(BaseModel):
     core_effect: Optional[str] = None
     indication_type: Optional[str] = None
     herbs: List[HerbBrief] = []
+    stats: Optional[PrescriptionStats] = None
 
 
 # Cytoscape 网络拓扑
@@ -41,6 +54,7 @@ class CytoNode(BaseModel):
     label: str
     category: str
     prob: Optional[float] = None  # 化合物节点才有
+    asthma_related: Optional[bool] = None  # 靶点节点才有
 
 
 class CytoEdge(BaseModel):

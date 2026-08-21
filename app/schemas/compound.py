@@ -10,9 +10,9 @@ class HighPotentialCompound(BaseModel):
     name: str
     prob_cctcm: Optional[float] = None
     prob_herb: Optional[float] = None
-    avg_prob: Optional[float] = None  # (prob_cctcm + prob_herb) / 2
-    blood_prob: Optional[float] = None  # 同 blood_entry_probability，兼容前端字段名
-    blood_entry_probability: Optional[float] = None  # V2 数据库入血概率
+    avg_prob: Optional[float] = None  # prob_cctcm（ccTCM 主力模型）
+    blood_prob: Optional[float] = None  # prob_cctcm 别名（兼容前端字段名）
+    blood_entry_probability: Optional[float] = None  # prob_cctcm 别名
     mw: Optional[float] = None
     logp: Optional[float] = None
 
@@ -34,10 +34,12 @@ class CompoundListItem(BaseModel):
     blood_entry_probability: Optional[float] = None
     asthma_related: Optional[bool] = None
     smile_short: Optional[str] = None
+    smiles: Optional[str] = None          # 完整 SMILES（用于复制）
     target_count: Optional[int] = None
     herb_names: List[str] = []          # 来源药材列表
     mw: Optional[float] = None
     logp: Optional[float] = None
+    tpsa: Optional[float] = None       # 拓扑极性表面积
 
 
 class CompoundListData(BaseModel):
@@ -62,6 +64,16 @@ class CompoundDetailData(BaseModel):
     smile_short: Optional[str] = None
     mw: Optional[float] = None
     logp: Optional[float] = None
+    # RDKit 计算的分子属性
+    hbd: Optional[int] = None              # 氢键供体数 (H-Bond Donors)
+    hba: Optional[int] = None              # 氢键受体数 (H-Bond Acceptors)
+    tpsa: Optional[float] = None           # 拓扑极性表面积 (TPSA)
+    rotatable_bonds: Optional[int] = None  # 可旋转键数
+    num_rings: Optional[int] = None        # 环数
+    num_aromatic_rings: Optional[int] = None  # 芳香环数
+    num_heavy_atoms: Optional[int] = None  # 重原子数
+    molecular_formula: Optional[str] = None   # 分子式
+    #
     radar_anti_inflammatory: Optional[float] = None
     radar_immune_regulation: Optional[float] = None
     radar_airway_repair: Optional[float] = None
